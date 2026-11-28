@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Compress PDFs to a 2 MB upload limit for free. Process documents in your browser and download each result.">
+  <meta name="theme-color" content="#f8f7fb">
+  <title>PDF Squeeze — Free PDF compressor</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="top"><div class="shell top-inner">
+    <a class="brand" href="./"><img src="./mark.svg" width="36" height="36" alt=""> PDF<span>Squeeze</span></a>
+    <a class="top-link" href="#questions">How it works</a>
+  </div></header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="title">
+      <p class="intro">THE FREE PDF COMPRESSOR</p>
+      <h1 id="title">Shrink your PDF<span>.</span></h1>
+      <p>Fit your PDF under a 2 MB upload limit.<br>Compress it for free, right in your browser.</p>
+    </section>
+    <section class="workspace" aria-label="PDF compressor">
+      <div class="drop" id="drop">
+        <div class="file-icon" aria-hidden="true"><span>PDF</span></div>
+        <h2>Drop your PDFs here</h2>
+        <p>Or select one or more files from your device.</p>
+        <button type="button" id="choose" class="primary">Choose PDF files</button>
+        <input id="files" type="file" accept="application/pdf,.pdf" multiple hidden>
+      </div>
+      <form id="settings">
+        <div class="setting">
+          <label for="target">Target size</label>
+          <div class="input-wrap"><input id="target" type="number" min=".05" max="100" step="any" value="2" required><span>MB</span></div>
+        </div>
+        <div class="setting mode">
+          <label for="mode">Compression mode</label>
+          <select id="mode">
+            <option value="smart">Smart · aim for target</option>
+            <option value="preserve">Preserve searchable text</option>
+            <option value="mono">Grayscale · aim for target</option>
+          </select>
+        </div>
+        <p id="mode-note" class="mode-note">To reach the target, Smart may convert pages to images. Text selection, links and forms can be lost.</p>
+      </form>
+      <section id="queue" class="queue" aria-labelledby="queue-title" hidden>
+        <div class="queue-heading"><h2 id="queue-title">Your files <span id="count"></span></h2><button id="clear" class="text-button" type="button">Clear all</button></div>
+        <ul id="items"></ul>
+        <div class="actions"><button id="compress" class="primary" type="submit" form="settings">Compress PDFs</button><button id="cancel" type="button" class="secondary" hidden>Stop</button></div>
+      </section>
+      <p class="global-status" id="status" role="status" aria-live="polite"></p>
+      <noscript>Enable JavaScript in your browser to compress PDFs.</noscript>
+    </section>
+    <div class="benefits" aria-label="Service features"><span><b aria-hidden="true">✓</b> Files stay on your device</span><span><b aria-hidden="true">✓</b> No account or fees</span><span><b aria-hidden="true">✓</b> Batch compression</span></div>
+    <section class="faq" id="questions" aria-labelledby="faq-title">
+      <h2 id="faq-title">How it works</h2>
+      <details><summary>Can every PDF fit under 2 MB?</summary><p>Long or complex PDFs may stay above the target. The tool shows the actual size and returns the smallest result it found. 1 MB is 1,000,000 bytes, and a file must be strictly below the selected limit.</p></details>
+      <details><summary>Which compression mode should I use?</summary><p>Use Smart for upload limits and Grayscale for documents where color is optional. Choose Preserve searchable text for searchable documents, links or forms. Smart and Grayscale may turn pages into images. Check small text and diagrams in the preview before submitting.</p></details>
+      <details><summary>Where are my files processed?</summary><p>Your browser reads, compresses and previews your PDFs locally. Only the site and the open-source software it runs are downloaded. Password-protected PDFs need to be unlocked first.</p></details>
+    </section>
+  </main>
+  <footer class="shell"><span>PDF Squeeze</span><span>Free browser-based PDF compression</span></footer>
+</body>
+</html>
