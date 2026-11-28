@@ -1,10 +1,14 @@
-import { compressPdf } from './engine.mjs';
+import { compressPdf, openPdfPreview } from './engine.mjs?v=2';
 
 const $ = id => document.getElementById(id);
 const picker = $('files');
 const drop = $('drop');
 const target = $('target');
 const mode = $('mode');
+const quality = $('quality');
+const presets = [...document.querySelectorAll('[data-target]')];
+const comparisonDialog = $('compare');
+let currentComparison;
 const items = $('items');
 const queue = [];
 let currentRun;
@@ -13,6 +17,11 @@ const descriptions = {
   smart: 'To reach the target, Smart may convert pages to images. Text selection, links and forms can be lost.',
   preserve: 'Optimizes PDF structure while keeping searchable text, links and forms. Large images may keep the file above the target.',
   mono: 'Makes pages black and white or gray. Text selection, links and forms can be lost.',
+};
+const qualityNotes = {
+  detail: 'Keeps more image detail. The file may stay above the target.',
+  balanced: 'Tries higher quality first and reduces it as needed.',
+  compact: 'Starts at a lower resolution. Small print may be harder to read.',
 };
 const resultTypes = {
   original: 'Original file retained',
@@ -41,17 +50,21 @@ function element(tag, className, label) {
 function reset(entry) {
   if (entry.url) URL.revokeObjectURL(entry.url);
   entry.url = undefined;
+  entry.result = undefined;
+  entry.details.textContent = '';
+  entry.message.removeAttribute('title');
   entry.message.textContent = '';
   entry.message.className = '';
   entry.progress.hidden = true;
-  entry.preview.hidden = entry.download.hidden = true;
+  entry.preview.hidden = entry.download.hidden = entry.compare.hidden = true;
 }
 
 function controls() {
   const busy = Boolean(currentRun);
   $('queue').hidden = queue.length === 0;
   $('count').textContent = '(' + queue.length + ')';
-  for (const control of [target, mode, $('choose'), $('clear'), $('compress')]) control.disabled = busy;
+  for (const control of [target, mode, $('choose'), $('clear'), $('compress'), ...presets]) control.disabled = busy;
+  quality.disabled = busy || mode.value === 'preserve';
   for (const entry of queue) entry.remove.disabled = busy;
   $('cancel').hidden = !busy;
   $('cancel').disabled = currentRun?.signal.aborted ?? false;
@@ -73,20 +86,25 @@ function addFiles(files) {
     const row = element('li', 'row');
     const info = element('div', 'file-info');
     const message = element('p');
+    const details = element('p', 'result-details');
     const progress = element('progress');
     progress.setAttribute('aria-label', 'Compression progress for ' + file.name);
-    info.append(element('strong', '', file.name), element('p', '', size(file.size)), message, progress);
+    info.append(element('strong', '', file.name), element('p', '', 'Original · ' + size(file.size)), message, details, progress);
     const links = element('div', 'row-links');
-    const preview = element('a', 'secondary', 'Preview');
+    const preview = element('a', 'secondary', 'Open PDF');
+    const compare = element('button', 'secondary', 'Compare pages');
+    compare.type = 'button';
+    compare.setAttribute('aria-label', 'Compare pages for ' + file.name);
     preview.target = '_blank';
     preview.rel = 'noopener';
     const download = element('a', 'primary', 'Download PDF');
     const remove = element('button', 'text-button', 'Remove');
     remove.type = 'button';
     remove.setAttribute('aria-label', 'Remove ' + file.name);
-    links.append(preview, download, remove);
+    links.append(compare, preview, download, remove);
     row.append(info, links);
-    const entry = { file, row, message, progress, preview, download, remove };
+    const entry = { file, row, message, details, progress, preview, compare, download, remove };
+    compare.addEventListener('click', () => compareResults(entry));
     remove.addEventListener('click', () => {
       reset(entry);
       row.remove();
@@ -130,7 +148,98 @@ drop.addEventListener('drop', event => {
   drop.classList.remove('active');
   addFiles(event.dataTransfer.files);
 });
-mode.addEventListener('change', () => { $('mode-note').textContent = descriptions[mode.value]; });
+function refreshSettings() {
+  $('mode-note').textContent = descriptions[mode.value];
+  $('quality-note').hidden = mode.value === 'preserve';
+  $('quality-note').textContent = qualityNotes[quality.value];
+  for (const button of presets) {
+    button.setAttribute('aria-pressed', String(target.valueAsNumber === Number(button.dataset.target)));
+  }
+  controls();
+}
+for (const button of presets) {
+  button.addEventListener('click', () => {
+    target.value = button.dataset.target;
+    refreshSettings();
+  });
+}
+target.addEventListener('input', refreshSettings);
+mode.addEventListener('change', refreshSettings);
+quality.addEventListener('change', refreshSettings);
+
+async function closeReaders(readers) {
+  await Promise.allSettled(readers.map(reader => reader.close()));
+}
+
+function updateCompareControls(view) {
+  $('previous-page').disabled = view.busy || view.page <= 1;
+  $('next-page').disabled = view.busy || view.page >= view.total;
+  $('page-label').textContent = view.total ? 'Page ' + view.page + ' of ' + view.total : '';
+}
+
+async function drawComparison(view) {
+  view.busy = true;
+  updateCompareControls(view);
+  $('compare-status').textContent = 'Rendering page…';
+  $('compare-pages').hidden = true;
+  const canvases = ['before-canvas', 'after-canvas'].map(id => $(id).cloneNode(false));
+  try {
+    await Promise.all(view.readers.map((reader, index) => reader.draw(view.page, canvases[index])));
+    if (currentComparison !== view) return;
+    for (const canvas of canvases) $(canvas.id).replaceWith(canvas);
+    $('compare-pages').hidden = false;
+    $('compare-status').textContent = '';
+  } catch {
+    if (currentComparison === view) $('compare-status').textContent = 'This page could not be previewed. Use Open PDF to inspect the result.';
+  } finally {
+    view.busy = false;
+    if (currentComparison === view) updateCompareControls(view);
+  }
+}
+
+async function compareResults(entry) {
+  if (!entry.result || comparisonDialog.open) return;
+  const view = { page: 1, total: 0, busy: true, readers: [] };
+  currentComparison = view;
+  $('compare-file').textContent = entry.file.name;
+  $('before-label').textContent = 'Original · ' + size(entry.file.size);
+  $('after-label').textContent = 'Result · ' + size(entry.result.blob.size);
+  $('compare-status').textContent = 'Opening both PDFs…';
+  $('compare-pages').hidden = true;
+  updateCompareControls(view);
+  comparisonDialog.showModal();
+  const opened = await Promise.allSettled([openPdfPreview(entry.file), openPdfPreview(entry.result.blob)]);
+  const readers = opened.filter(result => result.status === 'fulfilled').map(result => result.value);
+  if (currentComparison !== view) {
+    await closeReaders(readers);
+    return;
+  }
+  if (readers.length !== 2) {
+    await closeReaders(readers);
+    if (currentComparison === view) $('compare-status').textContent = 'Preview is unavailable for this file. Use Open PDF to inspect the result.';
+    return;
+  }
+  view.readers = readers;
+  view.total = Math.min(...readers.map(reader => reader.pageCount));
+  await drawComparison(view);
+}
+
+for (const [id, direction] of [['previous-page', -1], ['next-page', 1]]) {
+  $(id).addEventListener('click', () => {
+    const view = currentComparison;
+    if (!view || view.busy) return;
+    view.page += direction;
+    void drawComparison(view);
+  });
+}
+$('close-compare').addEventListener('click', () => comparisonDialog.close());
+comparisonDialog.addEventListener('close', () => {
+  if (comparisonDialog.open || !currentComparison) return;
+  const view = currentComparison;
+  currentComparison = undefined;
+  for (const id of ['before-canvas', 'after-canvas']) $(id).width = $(id).height = 1;
+  void closeReaders(view.readers);
+});
 $('clear').addEventListener('click', () => {
   for (const entry of queue) reset(entry);
   queue.length = 0;
@@ -149,6 +258,7 @@ $('settings').addEventListener('submit', async event => {
   if (currentRun || !queue.length) return;
   const limit = Math.round(target.valueAsNumber * 1e6);
   const selectedMode = mode.value;
+  const profile = quality.value;
   const run = new AbortController();
   currentRun = run;
   controls();
@@ -163,7 +273,7 @@ $('settings').addEventListener('submit', async event => {
       entry.message.textContent = 'Checking PDF…';
       try {
         const result = await compressPdf(entry.file, {
-          limit, mode: selectedMode, signal: run.signal,
+          limit, mode: selectedMode, profile, signal: run.signal,
           progress({ attempt, attempts, page, total }) {
             entry.progress.hidden = false;
             entry.progress.max = total;
@@ -179,6 +289,10 @@ $('settings').addEventListener('submit', async event => {
         entry.message.textContent = size(result.blob.size) + comparison + ' · ' +
           (under ? 'Under target' : 'Above or at target') + ' · ' + resultTypes[result.kind];
         entry.message.className = under ? 'success' : 'notice';
+        const pageCount = result.pages + (result.pages === 1 ? ' page' : ' pages');
+        entry.details.textContent = [pageCount, result.blob === entry.file ? '' : 'Page count and dimensions checked', result.warning].filter(Boolean).join(' · ');
+        entry.result = result;
+        entry.compare.hidden = result.blob === entry.file;
         entry.url = URL.createObjectURL(result.blob);
         entry.preview.href = entry.download.href = entry.url;
         const baseName = entry.file.name.replace(/\.pdf$/i, '');
